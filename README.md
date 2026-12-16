@@ -61,12 +61,12 @@ MIUI 是在派发阶段就把自己设成 pressed 的，子 View 里的清理盖
 | 项 | 值 |
 |---|---|
 | 机型 | Xiaomi 25113PN0EC (`pudding`) |
-| 系统 | HyperOS **OS4.0.4.0.XPCCNXM** / Android **17 (SDK 37)** |
-| 拨号器 | `com.android.contacts` **18.30.00.60** (versionCode 300060, targetSdk 36) |
+| 系统 | HyperOS **OS4.0.8.0.XPCCNXM** / Android **17 (SDK 37)** |
+| 拨号器 | `com.android.contacts` **18.30.00.77** (versionCode 300077, targetSdk 36) |
 | APK | `/product/priv-app/MIUIContactsT/MIUIContactsT.apk` |
 | 框架 | LSPosed **v2.2.1 (7912)** + KernelSU（已确认支持 Android 9~17）|
 
-> 已在 **18.30.00.55** 和 **18.30.00.60** 两个版本上都实测通过。
+> 已在 **18.30.00.55**、**18.30.00.60**、**18.30.00.77** 三个版本上都实测通过。
 > 版本差异与适配方法见 [第 8 节「版本适配」](#8-版本适配)。
 
 ---
@@ -79,21 +79,27 @@ MIUI 是在派发阶段就把自己设成 pressed 的，子 View 里的清理盖
 ### 2.1 视图结构（`res/006.xml`，通话记录行）
 
 ```
-<miuix.flexible.view.HyperCellLayout  id=0x7f0a016d>   ← 整行容器   (VH 字段 D)
+<miuix.flexible.view.HyperCellLayout  id=0x7f0a0174>   ← 整行容器   (VH 字段 D)
     ...  头像 / 姓名 / 号码 / 时间 ...
-    <FrameLayout                      id=0x7f0a04e0>   ← 回拨按钮   (VH 字段 F)
-        <ImageView                    id=0x7f0a04df>   ← 按钮图标   (VH 字段 H)
-        <ViewStub                     id=0x7f0a04dd>
+    <FrameLayout                      id=0x7f0a04e7>   ← 回拨按钮   (VH 字段 F)
+        <ImageView                    id=0x7f0a04e6>   ← 按钮图标   (VH 字段 H)
+        <ViewStub                     id=0x7f0a04e4>
 ```
 
-`DialerCallVH.<init>` 里 `findViewById(0x7f0a04e0) → 字段 F` 已逐条反汇编确证。
+`DialerCallVH.<init>` 里 `findViewById(R.id.secondary_action_view) → 字段 F` 已逐条反汇编确证。
+
+> ⚠️ 上面是 **18.30.00.77** 的 id。资源 id 是编译期分配的，**宿主每次更新都会整体重排**
+> （060 时分别是 `0x7f0a016d` / `0x7f0a04e0` / `0x7f0a04df`）。
+> 1.1.6 起不再写死：`HostIds.resolve()` 用 `Resources.getIdentifier(名字, "id", 包名)` 按
+> 资源名 `content_layout` / `secondary_action_view` / `secondary_action_iv` 动态查，
+> 旧常量仅作兜底。所以以后 id 再怎么变都不影响。
 
 ### 2.2 点击分发链
 
 ```
 点【整行】(content_layout)
   → DialerCallVH.onClick(View)
-      ├─ view.getId() == 0x7f0a04e0 → 是右侧按钮：内部处理，打开详情
+      ├─ view.getId() == secondary_action_view → 是右侧按钮：内部处理，打开详情
       └─ 否则 → super.onClick → BaseVH.onClick → 原生拨号   ← 本模块改为打开详情
 ```
 
@@ -515,22 +521,53 @@ adb logcat | findstr /i "HyperRedial AndroidRuntime"
 
 ### 8.1 已适配的版本差异
 
-| 功能 | 18.30.00.55 (300055) | 18.30.00.60 (300060) |
-|---|---|---|
-| **拨号** | `DialerVHUtil.b(Context, DialerItemVM, String)` | `DialerVHUtil.e(Context, DialerItemVM, String)` |
-| 打开详情 | `DialerVHUtil.e(Context, DialerItemVM)` | `DialerVHUtil.g(Context, DialerItemVM)` |
-| `DialerCallVH.onClick(View)` | 不变 | 不变 |
-| `BaseVH.onClick(View)` | 不变 | 不变 |
-| `DialerCallVH.s0(DialerItemVM, DialerUISettings, ZZ)` | 不变 | 不变 |
-| `DialerCallVH.d0 : DialerItemVM` | 不变 | 不变 |
-| `DialerRecyclerAdapter.y` (事件名) / `.z` (Context) | 不变 | 不变 |
-| 按钮 id `0x7f0a04e0` | 不变 | 不变 |
+| 功能 | 18.30.00.55 (300055) | 18.30.00.60 (300060) | 18.30.00.77 (300077) |
+|---|---|---|---|
+| **拨号** | `DialerVHUtil.b(Context, DialerItemVM, String)` | `DialerVHUtil.e(Context, DialerItemVM, String)` | 同 060（`e` 变 private，反射照常可调；public 的 `d`/`f` 是外壳） |
+| 打开详情 | `DialerVHUtil.e(Context, DialerItemVM)` | `DialerVHUtil.g(Context, DialerItemVM)` | 不变 |
+| `DialerCallVH.onClick(View)` | 不变 | 不变 | 不变 |
+| `BaseVH.onClick(View)` | 不变 | 不变 | 不变 |
+| `DialerCallVH.s0(DialerItemVM, DialerUISettings, ZZ)` | 不变 | 不变 | 不变 |
+| `DialerCallVH.d0 : DialerItemVM` | 不变 | 不变 | 不变 |
+| `DialerRecyclerAdapter.y` (事件名) / `.z` (Context) | 不变 | 不变 | 不变 |
+| 按钮 id `secondary_action_view` | 0x7f0a04e0 | 不变 | **0x7f0a04e7（重排）** |
+| 图标 id `secondary_action_iv` | 0x7f0a04df | 不变 | **0x7f0a04e6（重排）** |
+| 行容器 id `content_layout` | 0x7f0a016d | 不变 | **0x7f0a0174（重排）** |
 
 **代码已自适应**：`dial()` 会按 `e` → `b` 的顺序尝试，哪个存在就用哪个，
-两个版本都能工作。日志会明确打出实际命中哪一个：
+三个版本都能工作。日志会明确打出实际命中哪一个：
 
 ```
 [HyperRedial] dial via DialerVHUtil.e(Context,DialerItemVM,String) [新版]
+```
+
+**资源 id 从 1.1.6 起不再写死**：`HostIds.resolve()` 在拿到宿主 Context 时按资源名
+（`secondary_action_view` / `secondary_action_iv` / `content_layout`）向宿主要 id，
+旧常量只作兜底；解析结果会打进日志：
+
+```
+[HyperRedial] HostIds resolved: button=0x7f0a04e7 icon=0x7f0a04e6 row=0x7f0a0174
+```
+
+### 8.1.1 18.30.00.77 的失效事故（1.1.6 修复）
+
+HyperOS OS4.0.8.0 系统更新顺带把电话 App 从 18.30.00.60 升到了 18.30.00.77。
+**方法名、签名、类名全部没变**（`selfTest: 6/6 targets OK`，hook 也全都注册上了），
+但**资源 id 整体重排**，写死的旧 id 全部失效：
+
+- `hookButtonDecor` 的 `findById(旧按钮 id)` 返回 null → 之前是**静默 return**；
+- 于是图标不换、热区不收敛；
+- 点整行仍会进 hook（BaseVH 有效），但 `buttonOf()` 拿不到按钮 →
+  `openDetail` 只能退化到 fallback Intent；
+- 点右侧按钮 `tapped.id` 对不上旧 id → 不接管，变成原生行为。
+
+表面现象就是"系统更新后模块完全失效"，但日志里加载、selfTest 全是绿的。
+
+排查关键：**hook 注册成功 ≠ hook 起效**。看有没有 `icon ready` / `hit area limited`
+这类运行时日志；1.1.6 起还会在找不到按钮时打一条一次性告警：
+
+```
+[HyperRedial] detail button not found in itemView (id=0x7f0a04e0); 宿主可能又改了布局/资源名
 ```
 
 ### 8.2 怎么判定是哪个方法（不用逐个反编译）
@@ -554,6 +591,9 @@ adb logcat | findstr /i "HyperRedial AndroidRuntime"
    ```
    - **一条日志都没有** → 不是代码问题，见 8.4（LSPosed 路径失效）
    - 有 `selfTest: N/M targets OK` 且 N<M → 看紧跟的 `selfTest: MISSING -> xxx`
+   - 有 `selfTest` 全绿但行为没变 → 看有没有 `icon ready` / `hit area limited to icon`；
+     若出现 `detail button not found in itemView (id=0x...)` 说明资源 id/布局又改了
+     （1.1.6 起按名字解析，正常应看到 `HostIds resolved: button=0x... icon=0x... row=0x...`）
 
 2. **对着新 APK 核验挂钩点**
    ```bash

@@ -1,5 +1,7 @@
 package com.hyperredial
 
+import android.content.Context
+
 /**
  * 所有"从 APK 逆向出来"的常量集中在这里。
  *
@@ -128,4 +130,61 @@ object Targets {
 
     /** DialerListItemSecondaryAction.getDetailActionView()ImageView; */
     const val M_GET_DETAIL_ACTION_VIEW = "getDetailActionView"
+}
+
+/**
+ * 运行时解析宿主资源 id。
+ *
+ * ⚠️ 资源 id 是编译期分配的，宿主每次更新都会整体重排 —— 这是 1.1.6 修「系统更新后失效」
+ * 的直接原因：18.30.00.60 → 18.30.00.77 里
+ *   secondary_action_view  0x7f0a04e0 → 0x7f0a04e7
+ *   secondary_action_iv    0x7f0a04df → 0x7f0a04e6
+ *   content_layout         0x7f0a016d → 0x7f0a0174
+ * 之前写死旧 id 的 1.1.5 在更新后 findById 找不到按钮就静默 return 了：
+ * hook 注册全绿、s0 也照常被调用，但图标不换、热区不收敛、按钮被当成整行，
+ * 表面看就是"模块完全失效"。
+ *
+ * 这里改成按资源名向宿主查 id（这些 id 名称在 arsc 里是明文），
+ * 只把旧常量当兜底。宿主再重排 id 也能自动跟上。
+ */
+object HostIds {
+
+    /** 是否已经成功解析过一次（解析成功后不再重复查）。 */
+    @Volatile var resolved = false
+        private set
+
+    /** 右侧"详情"按钮容器。 */
+    @Volatile var detailButton: Int = Targets.ID_DETAIL_BUTTON
+        private set
+
+    /** 按钮里的图标 ImageView。 */
+    @Volatile var detailButtonIcon: Int = Targets.ID_DETAIL_BUTTON_ICON
+        private set
+
+    /** 整行容器（HyperCellLayout）。 */
+    @Volatile var rowContainer: Int = Targets.ID_ROW_CONTAINER
+        private set
+
+    /**
+     * 用任意宿主 Context 解析一次。拿不到（非宿主资源）时保持旧值，下次再试。
+     */
+    @Synchronized
+    fun resolve(ctx: Context?) {
+        if (resolved || ctx == null) return
+        runCatching {
+            val res = ctx.resources
+            fun idOf(name: String, fallback: Int): Int =
+                res.getIdentifier(name, "id", Targets.HOST_PACKAGE)
+                    .takeIf { it != 0 } ?: fallback
+            detailButton = idOf("secondary_action_view", Targets.ID_DETAIL_BUTTON)
+            detailButtonIcon = idOf("secondary_action_iv", Targets.ID_DETAIL_BUTTON_ICON)
+            rowContainer = idOf("content_layout", Targets.ID_ROW_CONTAINER)
+            resolved = true
+            Log.i(
+                "HostIds resolved: button=0x${Integer.toHexString(detailButton)}" +
+                        " icon=0x${Integer.toHexString(detailButtonIcon)}" +
+                        " row=0x${Integer.toHexString(rowContainer)}"
+            )
+        }.onFailure { Log.e("HostIds.resolve failed", it) }
+    }
 }

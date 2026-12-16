@@ -75,6 +75,7 @@ class HyperRedialHook : IXposedHookLoadPackage {
     @Volatile private var loggedFirstTapCheck = false
     @Volatile private var loggedFirstRipple = false
     @Volatile private var loggedDialTarget = false
+    @Volatile private var loggedMissingButton = false
 
     /** 递归保护：模拟点击详情按钮打开详情时，避免再次进入按钮分支。 */
     @Volatile private var inDetailOpen = false
@@ -186,6 +187,7 @@ class HyperRedialHook : IXposedHookLoadPackage {
 
                     val tapped = param.args.getOrNull(0) as? View
                     hostContext = tapped?.context ?: hostContext
+                    HostIds.resolve(tapped?.context ?: hostContext)
 
                     // 吃掉原生"整行拨号"
                     param.result = null
@@ -281,8 +283,9 @@ class HyperRedialHook : IXposedHookLoadPackage {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 try {
                     val tapped = param.args.getOrNull(0) as? View ?: return
+                    HostIds.resolve(tapped.context ?: hostContext)
                     // 只有点在右侧按钮上才接管；整行点击走 BaseVH，不经过这里
-                    val isButton = tapped.id == Targets.ID_DETAIL_BUTTON
+                    val isButton = tapped.id == HostIds.detailButton
                     if (!isButton) return
 
                     // 递归保护：openDetail 会模拟点击详情按钮，
@@ -451,7 +454,21 @@ class HyperRedialHook : IXposedHookLoadPackage {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     try {
                         val itemView = itemViewOf(param.thisObject) ?: return
-                        val button = Views.findById(itemView, Targets.ID_DETAIL_BUTTON) ?: return
+                        HostIds.resolve(itemView.context)
+                        val button = Views.findById(itemView, HostIds.detailButton)
+                        if (button == null) {
+                            // 之前这里是静默 return：宿主更新重排资源 id 后整个模块"看起来没加载"，
+                            // 排查半天。留一条一次性告警，下次一眼就能定位。
+                            if (!loggedMissingButton) {
+                                loggedMissingButton = true
+                                Log.e(
+                                    "detail button not found in itemView" +
+                                            " (id=0x${Integer.toHexString(HostIds.detailButton)});" +
+                                            " 宿主可能又改了布局/资源名"
+                                )
+                            }
+                            return
+                        }
                         detailButton = button
                         applyDialIcon(button)
                         applyIconOnlyHitArea(button, itemView)
@@ -576,7 +593,7 @@ class HyperRedialHook : IXposedHookLoadPackage {
         //    d) 防误触守卫也挂在这里：位置对了不代表这一下该算数
         //    （刚挂断、被遮挡、多指……），被拦时同样是"吞掉"，
         //    不能放行 —— 放行会冒泡到整行，而整行点击判中图标照样会拨。
-        val row = Views.findById(itemView, Targets.ID_ROW_CONTAINER) ?: itemView
+        val row = Views.findById(itemView, HostIds.rowContainer) ?: itemView
         val guard = AntiMistouch.of(button.context).also { it.start() }
         button.setOnTouchListener(IconPressTouch(button, icon, row, itemView, guard))
 
@@ -850,7 +867,7 @@ class HyperRedialHook : IXposedHookLoadPackage {
     /** 当前行里的右侧按钮；拿不到就用最后见过的那个。 */
     private fun buttonOf(holder: Any?): View? {
         val itemView = itemViewOf(holder)
-        return (itemView?.let { Views.findById(it, Targets.ID_DETAIL_BUTTON) }) ?: detailButton
+        return (itemView?.let { Views.findById(it, HostIds.detailButton) }) ?: detailButton
     }
 
     /** 按钮里的图标：优先用带"通话记录详情"描述的 ImageView，否则取第一个。 */
